@@ -113,6 +113,12 @@ shutdown_key=wololo
 
 A missing line keeps its default, an unparseable `shutdown_listener` or `shutdown_port` value falls back to its default (the bad line itself is left in the file for you to fix), and an explicitly empty `shutdown_key=` stays empty. The Save button only replaces (or adds) the `device_name` line, and removes it when the name is empty; every other line stays exactly as it is.
 
+## AirPlay device ID
+
+Every AirPlay 1 receiver advertises a 6-byte device ID, the hex prefix of its Bonjour name (`001122334455@iMac G4`), and AirPlay senders use it to tell receivers apart. At startup the app reads the MAC address of the network interface that carries its own IPv4 address (the one used to reach the default route) and uses it as the ID, so it is unique per machine. The same ID is used in the `Apple-Response` challenge answer.
+
+Older versions used the fixed placeholder `AABBCCDDEEFF` on every machine. Other receivers that use the same placeholder (some Android TV AirPlay apps do) can then make one of the two devices disappear from the sender's AirPlay list. If the MAC address cannot be read, the app logs `airplay: could not read the network interface MAC address` to stderr and falls back to that placeholder. The ID is not configurable.
+
 ## Remote shutdown endpoint
 
 When `shutdown_listener=on`, the app runs one extra HTTP listener on `shutdown_port` (all interfaces). A `GET` request that carries the right key makes the Mac shut down gracefully - it sends the same `shut` Apple Event to the system process (loginwindow) that Apple menu > Shut Down does, so running apps are asked to quit normally. It uses only CoreServices, which is already linked, so no extra library or framework is needed.
@@ -195,7 +201,7 @@ src/                            all source (Objective-C + C)
   ppc_pod_gui_main.m            process entry point (main()), spawns the AirPlay
                                 backend thread, runs the Cocoa UI
   cocoa_ui.m/.h                 the window: device name field, now-playing display
-  airplay_main.c                AirPlay TCP listener / connection lifecycle
+  airplay_main.c                AirPlay TCP listener / connection lifecycle, device ID from the MAC address
   airplay_rtsp.c/.h             RTSP handshake, SET_PARAMETER, DMAP metadata push
   airplay_rtp.c/.h              RTP audio packet receive + decrypt + decode + output
   airplay_rsa.c/.h              RSA-OAEP session key recovery
