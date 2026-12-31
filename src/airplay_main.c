@@ -12,6 +12,10 @@
 #include <pthread.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
+#include <sys/sockio.h>
+#include <net/if.h>
+#include <net/if_dl.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
@@ -82,6 +86,56 @@ static int local_ipv4_be(uint32_t *out_be)
     return 0;
 }
 
+static int local_device_id6(uint32_t ipv4_be, unsigned char out[6])
+{
+    static char buf[16384];
+    struct ifconf ifc;
+    char ifname[IFNAMSIZ];
+    int have_name = 0;
+    int pass;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+
+    if (fd < 0) return -1;
+    memset(&ifc, 0, sizeof(ifc));
+    ifc.ifc_len = (int)sizeof(buf);
+    ifc.ifc_buf = buf;
+    if (ioctl(fd, SIOCGIFCONF, &ifc) != 0) { close(fd); return -1; }
+    close(fd);
+
+    for (pass = 0; pass < 2; pass++) {
+        char *p = buf;
+        char *end = buf + ifc.ifc_len;
+        while (p + sizeof(struct ifreq) <= end) {
+            struct ifreq *ifr = (struct ifreq *)p;
+            size_t salen = ifr->ifr_addr.sa_len;
+            if (salen < sizeof(struct sockaddr)) salen = sizeof(struct sockaddr);
+            if (pass == 0 && ifr->ifr_addr.sa_family == AF_INET) {
+                struct sockaddr_in *sin = (struct sockaddr_in *)&ifr->ifr_addr;
+                if (sin->sin_addr.s_addr == ipv4_be) {
+                    memcpy(ifname, ifr->ifr_name, IFNAMSIZ);
+                    ifname[IFNAMSIZ - 1] = '\0';
+                    have_name = 1;
+                    break;
+                }
+            } else if (pass == 1 && ifr->ifr_addr.sa_family == AF_LINK &&
+                       strncmp(ifr->ifr_name, ifname, IFNAMSIZ - 1) == 0) {
+                struct sockaddr_dl *sdl = (struct sockaddr_dl *)&ifr->ifr_addr;
+                if (sdl->sdl_alen == 6) {
+                    unsigned char any = 0;
+                    int i;
+                    for (i = 0; i < 6; i++) any |= (unsigned char)LLADDR(sdl)[i];
+                    if (any == 0) return -1;
+                    memcpy(out, LLADDR(sdl), 6);
+                    return 0;
+                }
+            }
+            p += IFNAMSIZ + salen;
+        }
+        if (pass == 0 && !have_name) return -1;
+    }
+    return -1;
+}
+
 static int listen_tcp(unsigned short port)
 {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -113,6 +167,11 @@ void *airplay_backend_thread_main(void *arg)
     if (local_ipv4_be(&ipv4_be) != 0) {
         fprintf(stderr, "airplay: could not determine local IPv4 address - exiting\n");
         return NULL;
+    }
+
+    if (local_device_id6(ipv4_be, device_id6) != 0) {
+        fprintf(stderr, "airplay: could not read the network interface MAC address - "
+                        "falling back to the fixed device ID, which can collide with other AirPlay devices\n");
     }
 
     snprintf(instance_name, sizeof(instance_name), "%02X%02X%02X%02X%02X%02X@%s",
